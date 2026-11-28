@@ -254,15 +254,41 @@ function stepBench() {
   ];
 }
 
-function field(label, key, { multiline = false, rows = 3, type = 'text', hint = null } = {}) {
-  const value = key === 'workItems' ? state.editable.workItems.join('\n') : state.editable[key];
+// lang 'de' edits the German wording (state.editable.de); every English line on the
+// certificate needs its German counterpart, which the server enforces at issue.
+function field(label, key, { multiline = false, rows = 3, type = 'text', hint = null, lang = null } = {}) {
+  const target = lang === 'de' ? state.editable.de : state.editable;
+  const value = key === 'workItems' ? target.workItems.join('\n') : target[key];
   const oninput = (e) => {
-    state.editable[key] = key === 'workItems' ? e.target.value.split('\n') : e.target.value;
+    target[key] = key === 'workItems' ? e.target.value.split('\n') : e.target.value;
   };
   const input = multiline
     ? h('textarea', { class: 'rbm-input', rows, oninput, maxlength: key === 'publicNotes' ? 600 : 2000 }, value)
     : h('input', { class: 'rbm-input', type, value, oninput, maxlength: 400 });
   return h('label', { class: 'rbm-field' }, h('span', { class: 'rbm-label' }, label), input, hint ? h('span', { class: 'rbm-hint' }, hint) : null);
+}
+
+// Standard work: tick what was done; each item is pre-written in English and German.
+function standardWork(catalog) {
+  const selected = state.editable.standardWork;
+  const find = (id) => selected.find((s) => s.id === id);
+  return h('div', { class: 'rbm-std' }, catalog.map((item) => {
+    const entry = find(item.id);
+    const toggle = (e) => {
+      if (e.target.checked) selected.push({ id: item.id, params: Object.fromEntries(item.params.map((p) => [p.key, p.default || ''])) });
+      else selected.splice(selected.indexOf(entry), 1);
+      render();
+    };
+    const params = entry ? item.params.map((p) => h('label', { class: 'rbm-std-param' }, h('span', { class: 'rbm-hint' }, p.label),
+      p.options
+        ? h('select', { class: 'rbm-input', onchange: (e) => { entry.params[p.key] = e.target.value; } },
+          p.options.map(([value, text]) => h('option', { value, selected: (entry.params[p.key] || p.default) === value }, text)))
+        : h('input', { class: 'rbm-input', value: entry.params[p.key] || '', placeholder: p.placeholder || '', maxlength: 80, oninput: (e) => { entry.params[p.key] = e.target.value; } }))) : [];
+    return h('div', { class: `rbm-std-item${entry ? ' is-on' : ''}` },
+      h('label', { class: 'rbm-std-head' }, h('input', { type: 'checkbox', checked: !!entry, onchange: toggle }), h('strong', {}, item.label)),
+      h('p', { class: 'rbm-muted rbm-std-preview' }, `${item.preview.en} · `, h('span', { lang: 'de' }, item.preview.de)),
+      ...params);
+  }));
 }
 
 function stepReview() {
@@ -290,11 +316,21 @@ function stepReview() {
     h('div', { class: 'rbm-legend' }, chip('operator')));
   const editor = h('section', { class: 'rbm-card' },
     h('h4', {}, 'Certificate wording · editable'),
-    field('Summary for the buyer', 'summary', { multiline: true, rows: 4 }),
-    field('Work carried out — one item per line', 'workItems', { multiline: true, rows: 4 }),
-    field('Battery statement', 'batteryStatement'),
-    field('Cosmetic grade', 'grade', { hint: 'Like New, Very Good, Good or Acceptable — or leave empty.' }),
-    field('Notes for the buyer', 'publicNotes', { multiline: true, rows: 2 }),
+    h('h5', {}, 'Work carried out · tick what you did (printed in English and German)'),
+    standardWork(d.catalog || []),
+    h('div', { class: 'rbm-langpair' },
+      h('div', {}, h('h5', {}, 'English'),
+        field('Summary for the buyer', 'summary', { multiline: true, rows: 4 }),
+        field('Other work — one item per line', 'workItems', { multiline: true, rows: 3, hint: 'Only for work not in the list above.' }),
+        field('Battery statement', 'batteryStatement', { multiline: true, rows: 2 }),
+        field('Cosmetic grade', 'grade', { hint: 'Like New, Very Good, Good or Acceptable — or leave empty.' }),
+        field('Notes for the buyer', 'publicNotes', { multiline: true, rows: 2 })),
+      h('div', { lang: 'de' }, h('h5', {}, 'Deutsch'),
+        field('Zusammenfassung', 'summary', { multiline: true, rows: 4, lang: 'de' }),
+        field('Weitere Arbeiten — eine Zeile pro englischer Zeile', 'workItems', { multiline: true, rows: 3, lang: 'de', hint: 'Same order as the English lines. Saved wording is filled in automatically.' }),
+        field('Akku', 'batteryStatement', { multiline: true, rows: 2, lang: 'de' }),
+        field('Optischer Zustand', 'grade', { lang: 'de', hint: 'Wie neu, Sehr gut, Gut oder Akzeptabel.' }),
+        field('Hinweise', 'publicNotes', { multiline: true, rows: 2, lang: 'de' }))),
     field('Housing serial (back label, under the QR code)', 'housingSerial', { hint: 'Manual entry from the label; it is compared with the electronic serial.' }),
     field('Refurbishment completed', 'completedDate', { type: 'date' }),
     h('h4', {}, 'Repair history entry · private'),
@@ -304,7 +340,8 @@ function stepReview() {
     h('span', {}, 'I have reviewed this content. Issuing signs it with the Refurbished by Maghoul key, records it in the inventory and publishes it at refurbished.maghoul.com.'));
   return [
     ...notices,
-    h('div', { class: 'rbm-split' }, editor, facts),
+    editor,
+    facts,
     confirm,
     h('div', { class: 'rbm-actions rbm-actions-end' },
       button('Back', () => { state.step = 3; render(); }, { kind: 'rbm-btn-ghost' }),
@@ -319,6 +356,7 @@ function stepReview() {
 function stepCertificate() {
   const r = state.result;
   const p = r.publish || {};
+  const pdf = r.pdf || {};
   return [
     h('div', { class: 'rbm-issued' },
       h('span', { class: 'rbm-eyebrow' }, 'Certificate issued'),
@@ -327,10 +365,15 @@ function stepCertificate() {
     h('dl', { class: 'rbm-facts' },
       h('dt', {}, 'Verification URL'), h('dd', {}, h('span', { class: 'rbm-mono' }, r.publicUrl)),
       h('dt', {}, 'Publishing'), h('dd', {}, h('span', { class: `rbm-result rbm-r-${p.status === 'failed' ? 'fail' : 'pass'}` }, p.status || 'unknown'), ' ', p.detail || ''),
-      h('dt', {}, 'Repair history'), h('dd', {}, `${r.historyEntry.event_id} added to inventory/history.csv`)),
+      h('dt', {}, 'Repair history'), h('dd', {}, `${r.historyEntry.event_id} added to inventory/history.csv`),
+      h('dt', {}, 'PDF copies'), h('dd', {}, h('span', { class: `rbm-result rbm-r-${pdf.status === 'ok' ? 'pass' : 'fail'}` }, pdf.status || 'unknown'), ' ', pdf.detail || '')),
     h('div', { class: 'rbm-actions' },
-      h('a', { class: 'rbm-btn rbm-btn-primary', href: `${r.localUrl}?print=1`, target: '_blank', rel: 'noopener' }, 'Print certificate'),
+      h('a', { class: 'rbm-btn rbm-btn-primary', href: `${r.localUrl}?lang=de&print=1`, target: '_blank', rel: 'noopener' }, 'Print (Deutsch)'),
+      h('a', { class: 'rbm-btn', href: `${r.localUrl}?lang=en&print=1`, target: '_blank', rel: 'noopener' }, 'Print (English)'),
+      pdf.status === 'ok' ? h('a', { class: 'rbm-btn', href: `/r/c/${r.certificateId}.de.pdf`, target: '_blank', rel: 'noopener' }, 'PDF (DE)') : null,
+      pdf.status === 'ok' ? h('a', { class: 'rbm-btn', href: `/r/c/${r.certificateId}.en.pdf`, target: '_blank', rel: 'noopener' }, 'PDF (EN)') : null,
       h('a', { class: 'rbm-btn', href: r.localUrl, target: '_blank', rel: 'noopener' }, 'Preview verification page'),
+      pdf.status !== 'ok' ? button('Retry PDFs', () => run(async () => { const again = await api(`/api/pdf/${r.certificateId}`, {}); state.result.pdf = again.pdf; state.result.publish = again.publish; })) : null,
       p.status === 'failed' ? button('Retry publishing', () => run(async () => { state.result.publish = await api(`/api/publish/${r.certificateId}`, {}); })) : null,
       button('Certify another controller', () => { state.unitId = null; resetSession(); state.step = 0; render(); }, { kind: 'rbm-btn-ghost' })),
     h('p', { class: 'rbm-muted' }, 'The QR code points to the public URL, which works once the Maghoul.Com deployment has finished (usually a few minutes after publishing).'),

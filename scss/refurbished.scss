@@ -144,6 +144,15 @@
 .rbm-seg button.is-on { background: var(--rbm-raise); color: var(--rbm-text); box-shadow: inset 0 -2px 0 var(--rbm-lav); }
 
 .rbm-field { display: block; margin-bottom: 16px; }
+.rbm-std { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; margin-bottom: 20px; }
+.rbm-std-item { border: 1px solid var(--rbm-line); border-radius: 10px; padding: 10px 12px; }
+.rbm-std-item.is-on { border-color: var(--rbm-mint, #98e9cc); }
+.rbm-std-head { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+.rbm-std-preview { font-size: 12px; margin: 6px 0 0; line-height: 1.5; }
+.rbm-std-param { display: block; margin-top: 8px; }
+.rbm-langpair { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: start; }
+.rbm-langpair h5 { margin: 4px 0 12px; }
+.rbm .rbm-card + .rbm-card { margin-top: 18px; }
 .rbm-label { display: block; margin-bottom: 6px; font-size: 12.5px; color: #cfcadb; }
 .rbm-hint { display: block; margin-top: 5px; font-size: 11.5px; color: var(--rbm-muted); }
 .rbm-input {
@@ -161,7 +170,7 @@ textarea.rbm-input { resize: vertical; }
 
 @media (max-width: 900px) {
   .rbm { padding: 22px 18px; }
-  .rbm-split, .rbm-meters { grid-template-columns: 1fr; }
+  .rbm-split, .rbm-meters, .rbm-langpair { grid-template-columns: 1fr; }
   .rbm-unit { grid-template-columns: 1fr 1fr; }
   .rbm-steps { grid-template-columns: repeat(3, 1fr); }
   .rbm-bench-row { flex-direction: column; align-items: flex-start; }

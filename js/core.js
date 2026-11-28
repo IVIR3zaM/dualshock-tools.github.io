@@ -18,6 +18,7 @@ import {
 import { show_calibration_history_modal } from './modals/calibration-history-modal.js';
 import { FinetuneHistory } from './finetune-history.js';
 import * as theme from './theme.js'
+import './refurbished/studio.js'; // Refurbished by Maghoul certification studio (fork extension)
 
 // Application State - manages app-wide state and UI
 const app = {
@@ -358,6 +359,11 @@ async function continue_connection({data, device}) {
     // Render info collected from device
     render_info_to_dom(info.infoItems);
 
+    // Fork extension hook: hand the connection details to the certification studio
+    window.dispatchEvent(new CustomEvent('dstools:connected', {
+      detail: { deviceName, model, serialNumber, isClone, infoItems: info.infoItems }
+    }));
+
     // Render NV status
     if (info.nv) {
       render_nvstatus_to_dom(info.nv);
@@ -437,6 +443,7 @@ async function disconnect() {
   $("#mainmenu").hide();
   $("#aboutdrift").show();
   updateLastConnectedInfo();
+  window.dispatchEvent(new Event('dstools:disconnected')); // fork extension hook
 }
 
 function updateLastConnectedInfo() {
@@ -1577,6 +1584,13 @@ window.show_quick_test_modal = () => {
     throw new Error("Failed to show quick test modal", { cause: error });
   });
 };
+
+// Fork extension hooks: read-only stick state for the certification studio
+window.dstoolsSnapshot = () => controller && ({
+  sticks: structuredClone(controller.button_states.sticks),
+  circularity: { left: Array.from(ll_data, v => v ?? 0), right: Array.from(rr_data, v => v ?? 0) },
+});
+window.dstoolsClearCircularity = () => clear_circularity();
 
 // Auto-initialize the application when the module loads
 gboot();

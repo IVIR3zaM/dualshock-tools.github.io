@@ -759,6 +759,12 @@ export class QuickTestModal {
       $summary.text(summaryText);
       $summary.attr('class', totalProcessed === numTests ? 'text-success' : 'text-info');
     }
+    // Fork extension hook: publish the current results to the certification studio
+    window.dispatchEvent(new CustomEvent('dstools:quicktest', { detail: {
+      results: Object.fromEntries(TEST_SEQUENCE.map(test => [test, this.state[test]])),
+      skipped: [...this.state.skippedTests],
+      active: activeTests,
+    } }));
   }
 }
 

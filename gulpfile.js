@@ -33,7 +33,7 @@ const paths = {
       entry: 'js/core.js',
       all: 'js/**/*.js'
     },
-    scss: ['scss/main.scss', 'scss/finetune.scss'],
+    scss: ['scss/main.scss', 'scss/finetune.scss', 'scss/refurbished.scss'], // refurbished.scss: fork extension
     html: {
       main: 'index.html',
       templates: 'templates/**/*.html'

@@ -87,6 +87,8 @@ export let la = undefined;
 export function lf(operation, data) { la(operation, buf2hex(data.buffer)); return data; }
 
 export function initAnalyticsApi({gj, gu}) {
+  // Fork extension: the local certification studio opts out of upstream telemetry
+  if (window.DSTOOLS_DISABLE_ANALYTICS) { la = () => {}; return; }
   la = (k, v = {}) => {
     $.ajax({
       type: 'POST', 

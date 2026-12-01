@@ -268,6 +268,21 @@ function field(label, key, { multiline = false, rows = 3, type = 'text', hint = 
   return h('label', { class: 'rbm-field' }, h('span', { class: 'rbm-label' }, label), input, hint ? h('span', { class: 'rbm-hint' }, hint) : null);
 }
 
+// Condition (cosmetic grade): required, from the fixed list the server sends; it is
+// printed in English and German, so there is nothing to type.
+function conditionField(grades) {
+  const chosen = state.editable.grade;
+  return h('label', { class: 'rbm-field' },
+    h('span', { class: 'rbm-label' }, 'Condition (cosmetic grade) · required'),
+    h('select', {
+      class: 'rbm-input', required: true, 'aria-invalid': String(!chosen),
+      onchange: (e) => { state.editable.grade = e.target.value; render(); },
+    },
+    h('option', { value: '', disabled: true, selected: !chosen }, 'Choose the condition…'),
+    grades.map((g) => h('option', { value: g.code, selected: chosen === g.code }, `${g.en} · ${g.de}`))),
+    h('span', { class: 'rbm-hint' }, chosen ? 'Printed on the certificate in English and German.' : 'Choose before issuing. Criteria: docs/GRADING_AND_PRICING.md.'));
+}
+
 // Standard work: tick what was done; each item is pre-written in English and German.
 function standardWork(catalog) {
   const selected = state.editable.standardWork;
@@ -318,18 +333,17 @@ function stepReview() {
     h('h4', {}, 'Certificate wording · editable'),
     h('h5', {}, 'Work carried out · tick what you did (printed in English and German)'),
     standardWork(d.catalog || []),
+    conditionField(d.grades || []),
     h('div', { class: 'rbm-langpair' },
       h('div', {}, h('h5', {}, 'English'),
         field('Summary for the buyer', 'summary', { multiline: true, rows: 4 }),
         field('Other work — one item per line', 'workItems', { multiline: true, rows: 3, hint: 'Only for work not in the list above.' }),
         field('Battery statement', 'batteryStatement', { multiline: true, rows: 2 }),
-        field('Cosmetic grade', 'grade', { hint: 'Like New, Very Good, Good or Acceptable — or leave empty.' }),
         field('Notes for the buyer', 'publicNotes', { multiline: true, rows: 2 })),
       h('div', { lang: 'de' }, h('h5', {}, 'Deutsch'),
         field('Zusammenfassung', 'summary', { multiline: true, rows: 4, lang: 'de' }),
         field('Weitere Arbeiten — eine Zeile pro englischer Zeile', 'workItems', { multiline: true, rows: 3, lang: 'de', hint: 'Same order as the English lines. Saved wording is filled in automatically.' }),
         field('Akku', 'batteryStatement', { multiline: true, rows: 2, lang: 'de' }),
-        field('Optischer Zustand', 'grade', { lang: 'de', hint: 'Wie neu, Sehr gut, Gut oder Akzeptabel.' }),
         field('Hinweise', 'publicNotes', { multiline: true, rows: 2, lang: 'de' }))),
     field('Housing serial (back label, under the QR code)', 'housingSerial', { hint: 'Manual entry from the label; it is compared with the electronic serial.' }),
     field('Refurbishment completed', 'completedDate', { type: 'date' }),
@@ -349,7 +363,7 @@ function stepReview() {
         state.result = await api('/api/issue', { unitId: state.unitId, diagnostics: diagnostics(), manualChecks: state.manual, editable: state.editable });
         state.step = 5;
         state.units = (await api('/api/units')).units;
-      }), { primary: true, disabled: !state.confirmed || d.blocking.length > 0 })),
+      }), { primary: true, disabled: !state.confirmed || !state.editable.grade || d.blocking.length > 0 })),
   ];
 }
 

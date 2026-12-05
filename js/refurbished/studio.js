@@ -7,7 +7,7 @@
 // All data is rendered with textContent / DOM nodes, never as HTML strings.
 import { l } from '../translations.js';
 import {
-  deviceFromInfo, testsFromQuickTest, stickMetrics, buildDiagnostics, simulatedDiagnostics, TEST_IDS, MIN_COVERAGE,
+  deviceFromInfo, matchUnitBySerial, testsFromQuickTest, stickMetrics, buildDiagnostics, simulatedDiagnostics, TEST_IDS, MIN_COVERAGE,
 } from './capture.js';
 
 const LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname);
@@ -31,7 +31,7 @@ const RESULT_LABELS = { pass: 'Pass', fail: 'Fail', skipped: 'Skipped', not_run:
 const STEPS = ['Controller', 'Diagnose', 'Sticks', 'Bench checks', 'Review', 'Certificate'];
 
 const state = {
-  token: null, did: null, units: [], unitId: null, step: 0,
+  token: null, did: null, units: [], unitId: null, step: 0, detected: null,
   connection: null, tests: {}, sticks: null, measuring: false, simulated: null,
   manual: Object.fromEntries(MANUAL.map((m) => [m.id, 'not_tested'])),
   draft: null, editable: null, confirmed: false, result: null, busy: false, error: null,
@@ -107,6 +107,51 @@ function diagnostics() {
   });
 }
 
+// Choose another unit while keeping what was captured from the connected
+// controller: the readings belong to the hardware, not to the unit picked.
+function selectUnit(unitId) {
+  const keep = { tests: state.tests, sticks: state.sticks, simulated: state.simulated };
+  state.unitId = unitId;
+  resetSession();
+  Object.assign(state, keep);
+}
+
+// Look up the connected controller's serial in the inventory. On the first
+// step the matching unit is pre-selected; the operator confirms or corrects.
+function detectUnit() {
+  const serial = state.connection?.device?.serialNumber;
+  if (!serial || !state.units.length) { state.detected = null; return; }
+  const match = matchUnitBySerial(state.units, serial);
+  const wasDetected = !!state.unitId && state.detected?.match?.unit.unitId === state.unitId;
+  state.detected = { serial, match };
+  if (state.step !== 0) return;
+  if (match?.unit.eligible) {
+    if (state.unitId !== match.unit.unitId) selectUnit(match.unit.unitId);
+  } else if (wasDetected) {
+    selectUnit(null); // the earlier pick came from another controller's serial
+  }
+}
+
+function detectionBanner() {
+  const det = state.detected;
+  if (!det) return null;
+  const m = det.match;
+  if (!m) {
+    return h('div', { class: 'rbm-banner rbm-banner-warn', role: 'status' },
+      'Connected controller ', h('span', { class: 'rbm-mono' }, det.serial), ' is not in the inventory (or matches more than one unit). Choose the unit below.');
+  }
+  if (!m.unit.eligible) {
+    return h('div', { class: 'rbm-banner rbm-banner-warn', role: 'status' },
+      `Connected controller matches ${m.unit.unitId}, which is marked ${m.unit.status} and cannot be certified. Choose another unit below if this is wrong.`);
+  }
+  const how = m.by === 'electronic' ? 'its mainboard serial' : 'the back-label serial (no mainboard serial recorded yet)';
+  const selected = state.unitId === m.unit.unitId;
+  return h('div', { class: 'rbm-banner', role: 'status' },
+    h('p', {}, `Detected ${m.unit.unitId} from ${how}: `, h('span', { class: 'rbm-mono' }, det.serial), '.',
+      selected ? ' It is pre-selected. Continue, or pick another unit below to correct it.' : ` You picked ${state.unitId}; pick ${m.unit.unitId} below to use the detected unit.`),
+    selected ? h('div', { class: 'rbm-actions' }, button(`Continue with ${m.unit.unitId}`, () => { state.step = 1; render(); }, { primary: true })) : null);
+}
+
 function resetSession() {
   Object.assign(state, {
     tests: {}, sticks: null, simulated: null, draft: null, editable: null, confirmed: false, result: null, error: null,
@@ -118,15 +163,17 @@ function resetSession() {
 function stepController() {
   const rows = state.units.map((u) => h('button', {
     type: 'button', class: `rbm-unit ${u.unitId === state.unitId ? 'is-selected' : ''}`, disabled: !u.eligible,
-    onclick: () => { state.unitId = u.unitId; resetSession(); state.step = 1; render(); },
+    onclick: () => { selectUnit(u.unitId); state.step = 1; render(); },
   },
-  h('span', { class: 'rbm-unit-id' }, u.unitId),
+  h('span', { class: 'rbm-unit-id' }, u.unitId, state.detected?.match?.unit.unitId === u.unitId ? ' · detected' : ''),
   h('span', { class: 'rbm-unit-meta' }, [u.colour || 'Colour unknown', u.boardRevision].filter(Boolean).join(' · ')),
   h('span', { class: 'rbm-mono rbm-unit-serial' }, u.electronicSerial || 'serial not recorded'),
   h('span', { class: 'rbm-unit-status' }, u.eligible ? u.status : `${u.status} — not eligible`),
   u.lastCertificate ? h('span', { class: 'rbm-unit-cert' }, `Last: ${u.lastCertificate}`) : null));
   return [
-    h('p', { class: 'rbm-lead' }, 'Choose the controller from the workshop inventory. Its record supplies the refurbishment details; the tool supplies the test results.'),
+    h('p', { class: 'rbm-lead' }, 'Connect the controller to find it in the workshop inventory by its serial, or choose it below. Its record supplies the refurbishment details; the tool supplies the test results.'),
+    state.connection?.live ? null : h('div', { class: 'rbm-actions' }, button(state.connection ? 'Reconnect controller' : 'Connect controller', () => window.connect?.(), { primary: !state.unitId })),
+    detectionBanner(),
     h('div', { class: 'rbm-units' }, rows.length ? rows : h('p', { class: 'rbm-muted' }, 'No units found in inventory/units.csv.')),
   ];
 }
@@ -148,7 +195,10 @@ function identityTable() {
     h('dl', { class: 'rbm-facts' }, rows.map(([k, v, s]) => [h('dt', {}, k), h('dd', {}, h('span', { class: 'rbm-mono' }, v || '—'), v ? chip(s) : null)])),
     d.serialNumber ? h('p', { class: `rbm-note ${serialOk ? 'is-ok' : 'is-bad'}` },
       serialOk ? (u.electronicSerial ? `Serial matches the inventory record for ${u.unitId}.` : `Inventory has no serial for ${u.unitId}; this one will be recorded on the certificate.`)
-        : `Serial does not match ${u.unitId} (${u.electronicSerial}). Connect the right controller.`) : null);
+        : `Serial does not match ${u.unitId} (${u.electronicSerial}). Connect the right controller.`) : null,
+    !serialOk && !state.simulated && state.detected?.match?.unit.eligible && state.detected.match.unit.unitId !== u.unitId
+      ? h('div', { class: 'rbm-actions' }, button(`Switch to ${state.detected.match.unit.unitId} (matches this serial)`, () => { selectUnit(state.detected.match.unit.unitId); render(); }))
+      : null);
 }
 
 function testsGrid() {
@@ -390,7 +440,7 @@ function stepCertificate() {
       h('a', { class: 'rbm-btn', href: r.localUrl, target: '_blank', rel: 'noopener' }, 'Preview verification page'),
       pdf.status !== 'ok' ? button('Retry PDFs', () => run(async () => { const again = await api(`/api/pdf/${r.certificateId}`, {}); state.result.pdf = again.pdf; state.result.publish = again.publish; state.result.records = again.records; })) : null,
       p.status === 'failed' ? button('Retry publishing', () => run(async () => { state.result.publish = await api(`/api/publish/${r.certificateId}`, {}); })) : null,
-      button('Certify another controller', () => { state.unitId = null; resetSession(); state.step = 0; render(); }, { kind: 'rbm-btn-ghost' })),
+      button('Certify another controller', () => { state.unitId = null; state.detected = null; resetSession(); state.step = 0; render(); }, { kind: 'rbm-btn-ghost' })),
     h('p', { class: 'rbm-muted' }, 'The QR code points to the public URL, which works once the Maghoul.Com deployment has finished (usually a few minutes after publishing).'),
   ];
 }
@@ -448,6 +498,7 @@ function mount() {
       const data = await api('/api/units');
       state.units = data.units;
       state.did = data.issuer.did;
+      detectUnit();
     });
   }
 }
@@ -459,6 +510,7 @@ if (LOCAL) {
     state.simulated = null;
     state.tests = {};
     state.sticks = null;
+    detectUnit();
     render();
   });
   // Keep what was captured; only the live link is gone.

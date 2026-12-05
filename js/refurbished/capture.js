@@ -38,6 +38,23 @@ export function deviceFromInfo(infoItems, { deviceName, serialNumber } = {}, lab
   return Object.fromEntries(order.filter((k) => device[k]).map((k) => [k, device[k]]));
 }
 
+const normalizeSerial = (s) => String(s ?? '').replace(/\s+/g, '').toUpperCase();
+
+// Finds the inventory unit for a serial read from the controller. The
+// electronic serial (mainboard) wins; the back-label serial is only a fallback
+// for units whose mainboard serial is not recorded yet, because a swapped
+// housing carries another controller's label. Returns null when nothing (or
+// more than one unit) matches, so the operator always chooses in doubt.
+export function matchUnitBySerial(units, serial) {
+  const s = normalizeSerial(serial);
+  if (!s || !Array.isArray(units)) return null;
+  const one = (list) => (list.length === 1 ? list[0] : null);
+  const electronic = units.filter((u) => normalizeSerial(u?.electronicSerial) === s);
+  if (electronic.length) return one(electronic) && { unit: electronic[0], by: 'electronic' };
+  const housing = units.filter((u) => !u?.electronicSerial && normalizeSerial(u?.housingSerial) === s);
+  return one(housing) && { unit: housing[0], by: 'housing' };
+}
+
 export function testsFromQuickTest({ results = {}, skipped = [], active = [] } = {}) {
   const out = {};
   for (const id of TEST_IDS) {

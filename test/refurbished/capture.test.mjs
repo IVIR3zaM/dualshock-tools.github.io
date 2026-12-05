@@ -1,7 +1,7 @@
 // Fork extension tests: node --test test/refurbished/
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { deviceFromInfo, testsFromQuickTest, stickMetrics, simulatedDiagnostics, buildDiagnostics } from '../../js/refurbished/capture.js';
+import { deviceFromInfo, matchUnitBySerial, testsFromQuickTest, stickMetrics, simulatedDiagnostics, buildDiagnostics } from '../../js/refurbished/capture.js';
 
 const INFO = [
   { key: 'Serial Number', value: 'G1050058310417587' },
@@ -64,4 +64,23 @@ test('builds a hardware diagnostics payload and a clearly simulated one', () => 
   assert.equal(sim.mode, 'simulated');
   assert.equal(sim.device.serialNumber, 'G1234567890123456');
   assert.equal(Object.keys(sim.tests).length, 10);
+});
+
+test('matches the connected controller to an inventory unit by serial', () => {
+  const units = [
+    { unitId: 'DS-0001', electronicSerial: 'F33500T6K14628754', housingSerial: '' },
+    { unitId: 'DS-0005', electronicSerial: 'F44500EL718677091', housingSerial: 'F44500EL718677091' },
+    { unitId: 'DS-0007', electronicSerial: '', housingSerial: 'G1080058327993752' },
+    { unitId: 'DS-0009', electronicSerial: 'G0000000000000009', housingSerial: 'F33500T6K14628754' },
+  ];
+  assert.deepEqual(matchUnitBySerial(units, ' f44500el718677091 '), { unit: units[1], by: 'electronic' });
+  // Housing label is a fallback only for units without a recorded mainboard serial.
+  assert.deepEqual(matchUnitBySerial(units, 'G1080058327993752'), { unit: units[2], by: 'housing' });
+  // A donor label on another unit never beats the mainboard record.
+  assert.equal(matchUnitBySerial(units, 'F33500T6K14628754').unit.unitId, 'DS-0001');
+  assert.equal(matchUnitBySerial(units, 'X0000000000000000'), null);
+  assert.equal(matchUnitBySerial(units, ''), null);
+  assert.equal(matchUnitBySerial(null, 'F44500EL718677091'), null);
+  // Ambiguous records: let the operator choose.
+  assert.equal(matchUnitBySerial([...units, { unitId: 'DS-0010', electronicSerial: 'F44500EL718677091' }], 'F44500EL718677091'), null);
 });

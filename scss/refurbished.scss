@@ -145,6 +145,10 @@
 
 .rbm-modes { margin: 18px 0; }
 .rbm-sender { margin: 0 0 20px; }
+.rbm-label-check { display: flex; gap: 12px; align-items: center; padding: 12px; margin-bottom: 8px; border: 1px solid var(--rbm-line-strong); border-radius: 8px; cursor: pointer; }
+.rbm-label-check input { width: 18px; height: 18px; flex-shrink: 0; accent-color: var(--rbm-lav); }
+.rbm-label-check strong { font-size: 15px; white-space: nowrap; }
+.rbm-link { background: none; border: 0; padding: 0; color: var(--rbm-lav); font: inherit; font-size: 12.5px; text-decoration: underline; cursor: pointer; }
 
 .rbm-field { display: block; margin-bottom: 16px; }
 .rbm-std { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; margin-bottom: 20px; }

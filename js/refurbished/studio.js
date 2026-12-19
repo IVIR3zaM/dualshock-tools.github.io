@@ -451,7 +451,7 @@ function stepCertificate() {
 // save to inventory/units.csv and history.csv. Never issues or publishes anything.
 const INTAKE_FIELDS = [
   ['electronic_serial', 'Electronic serial (mainboard)', 'Read from the controller.'],
-  ['shell_serial', 'Back-label serial', 'The 17 characters under the QR code; type or scan it. Blank keeps what is recorded.'],
+  ['shell_serial', 'Back label', null],
   ['board_rev', 'Board', null],
   ['colour', 'Colour', 'Decoded from the serial. Correct it if the housing is another colour.'],
   ['battery_code', 'Battery code', 'Barcode stored in the controller, not read from the pack. Replace it with the printed code if you open the controller or the battery was swapped.'],
@@ -460,6 +460,30 @@ const INTAKE_FIELDS = [
 function intakeSelect(unitId) {
   const u = state.units.find((x) => x.unitId === unitId && x.intakeEligible) || null;
   Object.assign(state.intake, { unitId: u?.unitId || null, saved: null }, intakeFields(state.connection?.device, u));
+  // Typing is only needed when the label is different (swapped housing).
+  state.intake.box = (u?.accessories || '').split('|').some((a) => a.trim() === 'box');
+  state.intake.labelDiffers = !!state.intake.values.shell_serial && !labelMatches();
+}
+
+function labelMatches() {
+  const { electronic_serial: board, shell_serial: label } = state.intake.values;
+  return !!board && (label || '').replace(/\s+/g, '').toUpperCase() === board;
+}
+
+// The serial is already read from the board: look at the back and tick.
+function labelField() {
+  const it = state.intake;
+  const board = it.values.electronic_serial;
+  const set = (value, differs) => { it.values.shell_serial = value; it.labelDiffers = differs; render(); };
+  return h('div', { class: 'rbm-field' },
+    h('span', { class: 'rbm-label' }, 'Back label (under the QR code)'),
+    h('label', { class: 'rbm-label-check' },
+      h('input', { type: 'checkbox', checked: !it.labelDiffers && labelMatches(), disabled: !board, onchange: (e) => set(e.target.checked ? board : '', false) }),
+      h('span', {}, 'The label shows the same serial: ', h('strong', { class: 'rbm-mono' }, board || 'not read'))),
+    it.labelDiffers
+      ? h('input', { class: 'rbm-input rbm-mono', 'aria-label': 'Serial on the back label', placeholder: 'Type the serial on the label', value: it.values.shell_serial || '', maxlength: 40, oninput: (e) => { it.values.shell_serial = e.target.value; } })
+      : h('button', { type: 'button', class: 'rbm-link', onclick: () => set('', true) }, 'It is different or the housing was swapped'),
+    h('span', { class: 'rbm-hint' }, 'Not ticked = not checked; nothing is saved for the label.'));
 }
 
 function intakeConnected() {
@@ -472,16 +496,26 @@ async function loadSenders() {
   if (state.mode === 'intake') render();
 }
 
+const shortDate = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+
+// What is on the parcel first: sender name (else town and username) and arrival day.
+function unitLabel(u) {
+  const s = state.senders?.[u.unitId];
+  const who = s && (s.name || [s.location, s.seller].filter(Boolean).join(', '));
+  const when = s && (s.delivered ? `arrived ${shortDate(s.delivered)}` : 'not delivered yet');
+  return [u.unitId, who, when, u.colour || 'colour unknown', u.electronicSerial || 'no serial yet'].filter(Boolean).join(' · ');
+}
+
 function senderBox(unitId) {
   if (!unitId) return null;
   if (state.sendersError) return h('p', { class: 'rbm-hint' }, state.sendersError);
   if (!state.senders) return h('p', { class: 'rbm-hint' }, 'Looking up the seller on eBay…');
   const s = state.senders[unitId];
   if (!s) return h('p', { class: 'rbm-hint' }, 'No eBay purchase found for this unit.');
-  const rows = [['Seller', s.seller], ['Item location', s.location], ['Tracking', s.tracking.join(', ')], ['Listing', s.title], ['Ordered', s.date], ['Delivered', s.delivered || 'not yet, per eBay']];
+  const rows = [['Sender', s.name || 'not known yet'], ['Delivered', s.delivered ? shortDate(s.delivered) : 'not yet, per eBay'], ['Town', s.location], ['Tracking', s.tracking.join(', ')], ['Listing', s.title], ['eBay username', s.seller]];
   return h('div', { class: 'rbm-sender' },
     h('dl', { class: 'rbm-facts' }, rows.filter(([, v]) => v).map(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])),
-    h('span', { class: 'rbm-hint' }, s.live ? 'Shown live from eBay to match the parcel label; not saved. eBay does not give the real name.' : 'From your private order list; eBay gave no live details.'));
+    h('span', { class: 'rbm-hint' }, s.live ? 'The sender name comes from the DHL email and is deleted after the pretest. The rest is live from eBay and not saved.' : 'From your private order list; eBay gave no live details.'));
 }
 
 function intakePage() {
@@ -491,7 +525,7 @@ function intakePage() {
     const s = it.saved;
     return [
       h('div', { class: 'rbm-banner', role: 'status' }, `Saved ${s.unitId}. Test results are in inventory/history.csv as ${s.historyEntry.event_id}.`),
-      h('dl', { class: 'rbm-facts' }, Object.entries(s.updates).map(([k, v]) => [h('dt', {}, k), h('dd', {}, k === 'notes' ? 'Note added' : h('span', { class: 'rbm-mono' }, v))])),
+      h('dl', { class: 'rbm-facts' }, Object.entries(s.updates).map(([k, v]) => [h('dt', {}, k), h('dd', {}, k === 'notes' ? 'Note added' : k === 'accessories' && !v ? 'Box removed' : h('span', { class: 'rbm-mono' }, v))])),
       h('p', { class: 'rbm-muted' }, s.historyEntry.summary),
       h('div', { class: 'rbm-actions rbm-actions-end' }, button('Next controller', () => {
         state.connection = null; state.detected = null; state.tests = {};
@@ -515,7 +549,7 @@ function intakePage() {
       h('select', { class: 'rbm-input', onchange: (e) => { intakeSelect(e.target.value); render(); } },
         h('option', { value: '', disabled: true, selected: !it.unitId }, 'Choose the unit…'),
         state.units.filter((x) => x.intakeEligible).map((x) => h('option', { value: x.unitId, selected: x.unitId === it.unitId },
-          [x.unitId, x.colour || 'colour unknown', x.status, x.electronicSerial || 'no serial yet', state.senders?.[x.unitId]?.seller && `from ${state.senders[x.unitId].seller}`].filter(Boolean).join(' · ')))),
+          unitLabel(x)))),
       match?.unitId === it.unitId && it.unitId ? h('span', { class: 'rbm-hint' }, 'Detected from its serial.') : null),
     senderBox(it.unitId),
     mismatch ? h('div', { class: 'rbm-banner rbm-banner-bad', role: 'alert' }, `${u.unitId} is recorded with serial ${u.electronicSerial}, but the controller reports ${it.read.electronic_serial}. Choose the right unit.`) : null,
@@ -524,11 +558,14 @@ function intakePage() {
   const done = TEST_IDS.filter((id) => ['pass', 'fail', 'skipped'].includes(state.tests[id])).length;
   out.push(
     h('div', { class: 'rbm-split' },
-      h('section', {}, h('h4', {}, 'Goes into the inventory'), INTAKE_FIELDS.map(([key, label, hint]) => h('label', { class: 'rbm-field' },
+      h('section', {}, h('h4', {}, 'Goes into the inventory'), INTAKE_FIELDS.map(([key, label, hint]) => key === 'shell_serial' ? labelField() : h('label', { class: 'rbm-field' },
         h('span', { class: 'rbm-label' }, label),
         h('input', { class: 'rbm-input rbm-mono', value: it.values[key] || '', maxlength: 40, readonly: key === 'electronic_serial', oninput: (e) => { it.values[key] = e.target.value; } }),
         it.read[key] && it.values[key] && it.read[key] !== it.values[key] ? h('span', { class: 'rbm-hint' }, `Already recorded; the controller reports ${it.read[key]}.`) : null,
-        hint ? h('span', { class: 'rbm-hint' }, hint) : null))),
+        hint ? h('span', { class: 'rbm-hint' }, hint) : null)),
+      h('label', { class: 'rbm-label-check' },
+        h('input', { type: 'checkbox', checked: it.box, onchange: (e) => { it.box = e.target.checked; } }),
+        h('span', {}, 'Came with the original box (OVP)'))),
       h('section', {}, h('h4', {}, `Quick test results · ${done} of ${TEST_IDS.length}`), testsGrid(state.tests))),
     h('label', { class: 'rbm-field' }, h('span', { class: 'rbm-label' }, 'Your note (optional)'),
       h('textarea', { class: 'rbm-input', rows: 3, maxlength: 1000, value: it.note, oninput: (e) => { it.note = e.target.value; } })),
@@ -536,13 +573,14 @@ function intakePage() {
       done < TEST_IDS.length ? h('span', { class: 'rbm-hint' }, `${TEST_IDS.length - done} tests not run yet; they will be saved as not run.`) : null,
       button(it.unitId ? `Save to ${it.unitId}` : 'Choose the unit first', () => run(async () => {
         const saved = await api('/api/intake', {
-          unitId: it.unitId, intake: { ...it.values, note: it.note },
+          unitId: it.unitId, intake: { ...it.values, box: it.box, note: it.note },
           diagnostics: buildDiagnostics({
             mode: 'hardware', toolVersion: `${toolVersion()}-refurbished`, capturedAt: new Date().toISOString(), device: state.connection.device, tests: state.tests,
           }),
         });
         it.saved = saved;
         state.units = (await api('/api/units')).units;
+        loadSenders(); // also deletes the sender name once it is no longer needed
       }), { primary: true, disabled: !it.unitId || mismatch })));
   return out;
 }

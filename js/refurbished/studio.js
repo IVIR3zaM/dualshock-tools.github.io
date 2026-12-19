@@ -36,6 +36,7 @@ const state = {
   manual: Object.fromEntries(MANUAL.map((m) => [m.id, 'not_tested'])),
   draft: null, editable: null, confirmed: false, result: null, busy: false, error: null,
   mode: 'certificate', intake: { unitId: null, read: {}, values: {}, note: '', saved: null },
+  senders: null, sendersError: null, // seller details live in this page only
 };
 let root;
 let meterTimer = null;
@@ -466,6 +467,23 @@ function intakeConnected() {
   intakeSelect(state.detected?.match?.unit.unitId);
 }
 
+async function loadSenders() {
+  try { state.senders = (await api('/api/senders')).senders; } catch (error) { state.sendersError = error.message; }
+  if (state.mode === 'intake') render();
+}
+
+function senderBox(unitId) {
+  if (!unitId) return null;
+  if (state.sendersError) return h('p', { class: 'rbm-hint' }, state.sendersError);
+  if (!state.senders) return h('p', { class: 'rbm-hint' }, 'Looking up the seller on eBay…');
+  const s = state.senders[unitId];
+  if (!s) return h('p', { class: 'rbm-hint' }, 'No eBay purchase found for this unit.');
+  const rows = [['Seller', s.seller], ['Item location', s.location], ['Tracking', s.tracking.join(', ')], ['Listing', s.title], ['Ordered', s.date], ['Delivered', s.delivered || 'not yet, per eBay']];
+  return h('div', { class: 'rbm-sender' },
+    h('dl', { class: 'rbm-facts' }, rows.filter(([, v]) => v).map(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])),
+    h('span', { class: 'rbm-hint' }, s.live ? 'Shown live from eBay to match the parcel label; not saved. eBay does not give the real name.' : 'From your private order list; eBay gave no live details.'));
+}
+
 function intakePage() {
   const it = state.intake;
   const live = !!state.connection?.live;
@@ -497,8 +515,9 @@ function intakePage() {
       h('select', { class: 'rbm-input', onchange: (e) => { intakeSelect(e.target.value); render(); } },
         h('option', { value: '', disabled: true, selected: !it.unitId }, 'Choose the unit…'),
         state.units.filter((x) => x.intakeEligible).map((x) => h('option', { value: x.unitId, selected: x.unitId === it.unitId },
-          [x.unitId, x.colour || 'colour unknown', x.status, x.electronicSerial || 'no serial yet'].join(' · ')))),
+          [x.unitId, x.colour || 'colour unknown', x.status, x.electronicSerial || 'no serial yet', state.senders?.[x.unitId]?.seller && `from ${state.senders[x.unitId].seller}`].filter(Boolean).join(' · ')))),
       match?.unitId === it.unitId && it.unitId ? h('span', { class: 'rbm-hint' }, 'Detected from its serial.') : null),
+    senderBox(it.unitId),
     mismatch ? h('div', { class: 'rbm-banner rbm-banner-bad', role: 'alert' }, `${u.unitId} is recorded with serial ${u.electronicSerial}, but the controller reports ${it.read.electronic_serial}. Choose the right unit.`) : null,
   ];
   if (!state.connection) return out;
@@ -593,6 +612,7 @@ function mount() {
       state.did = data.issuer.did;
       detectUnit();
       intakeConnected();
+      loadSenders(); // not awaited: the page works without it
     });
   }
 }

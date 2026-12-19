@@ -144,6 +144,7 @@
 .rbm-seg button.is-on { background: var(--rbm-raise); color: var(--rbm-text); box-shadow: inset 0 -2px 0 var(--rbm-lav); }
 
 .rbm-modes { margin: 18px 0; }
+.rbm-sender { margin: 0 0 20px; }
 
 .rbm-field { display: block; margin-bottom: 16px; }
 .rbm-std { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; margin-bottom: 20px; }

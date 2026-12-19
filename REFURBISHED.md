@@ -9,6 +9,8 @@ submodule). Everywhere else the tool behaves exactly like upstream.
 ## What is ours
 
 - `js/refurbished/studio.js` — the panel (DOM built with text nodes only).
+- The panel also has an **Intake pretest** mode: reads identity, runs the quick
+  tests, takes a note and saves to the local inventory (`POST /api/intake`).
 - `js/refurbished/capture.js` — pure helpers: tool info → device record, quick
   test state → results, stick circularity/centre/coverage, simulated data.
 - `scss/refurbished.scss` — panel styles, scoped under `.rbm`.

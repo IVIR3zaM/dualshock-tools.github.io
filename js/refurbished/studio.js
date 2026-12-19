@@ -7,7 +7,7 @@
 // All data is rendered with textContent / DOM nodes, never as HTML strings.
 import { l } from '../translations.js';
 import {
-  deviceFromInfo, matchUnitBySerial, testsFromQuickTest, stickMetrics, buildDiagnostics, simulatedDiagnostics, TEST_IDS, MIN_COVERAGE,
+  deviceFromInfo, matchUnitBySerial, testsFromQuickTest, stickMetrics, buildDiagnostics, simulatedDiagnostics, TEST_IDS, MIN_COVERAGE, intakeFields,
 } from './capture.js';
 
 const LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname);
@@ -35,6 +35,7 @@ const state = {
   connection: null, tests: {}, sticks: null, measuring: false, simulated: null,
   manual: Object.fromEntries(MANUAL.map((m) => [m.id, 'not_tested'])),
   draft: null, editable: null, confirmed: false, result: null, busy: false, error: null,
+  mode: 'certificate', intake: { unitId: null, read: {}, values: {}, note: '', saved: null },
 };
 let root;
 let meterTimer = null;
@@ -201,8 +202,7 @@ function identityTable() {
       : null);
 }
 
-function testsGrid() {
-  const tests = diagnostics()?.tests || {};
+function testsGrid(tests = diagnostics()?.tests || {}) {
   return h('div', { class: 'rbm-tests' }, TEST_IDS.map((id) => h('div', { class: 'rbm-test' },
     h('span', {}, TEST_NAMES[id]), result(tests[id] || 'not_run'))));
 }
@@ -445,6 +445,89 @@ function stepCertificate() {
   ];
 }
 
+// ------------------------------------------------------------ intake pretest
+// One page: pick the unit, read the controller, run the quick tests, add a note,
+// save to inventory/units.csv and history.csv. Never issues or publishes anything.
+const INTAKE_FIELDS = [
+  ['electronic_serial', 'Electronic serial (mainboard)', 'Read from the controller.'],
+  ['shell_serial', 'Back-label serial', 'The 17 characters under the QR code; type or scan it. Blank keeps what is recorded.'],
+  ['board_rev', 'Board', null],
+  ['colour', 'Colour', 'Decoded from the serial. Correct it if the housing is another colour.'],
+  ['battery_code', 'Battery code', 'Barcode stored in the controller, not read from the pack. Replace it with the printed code if you open the controller or the battery was swapped.'],
+];
+
+function intakeSelect(unitId) {
+  const u = state.units.find((x) => x.unitId === unitId && x.intakeEligible) || null;
+  Object.assign(state.intake, { unitId: u?.unitId || null, saved: null }, intakeFields(state.connection?.device, u));
+}
+
+function intakeConnected() {
+  state.intake.note = '';
+  intakeSelect(state.detected?.match?.unit.unitId);
+}
+
+function intakePage() {
+  const it = state.intake;
+  const live = !!state.connection?.live;
+  if (it.saved) {
+    const s = it.saved;
+    return [
+      h('div', { class: 'rbm-banner', role: 'status' }, `Saved ${s.unitId}. Test results are in inventory/history.csv as ${s.historyEntry.event_id}.`),
+      h('dl', { class: 'rbm-facts' }, Object.entries(s.updates).map(([k, v]) => [h('dt', {}, k), h('dd', {}, k === 'notes' ? 'Note added' : h('span', { class: 'rbm-mono' }, v))])),
+      h('p', { class: 'rbm-muted' }, s.historyEntry.summary),
+      h('div', { class: 'rbm-actions rbm-actions-end' }, button('Next controller', () => {
+        state.connection = null; state.detected = null; state.tests = {};
+        intakeConnected();
+        render();
+        window.disconnect?.();
+      }, { primary: true })),
+    ];
+  }
+  const match = state.detected?.match?.unit;
+  const u = state.units.find((x) => x.unitId === it.unitId);
+  const mismatch = u?.electronicSerial && it.read.electronic_serial && u.electronicSerial.toUpperCase() !== it.read.electronic_serial;
+  const out = [
+    h('p', { class: 'rbm-lead' }, 'Connect the controller, say which unit it is, run the quick tests and save. Nothing is certified or published.'),
+    h('div', { class: 'rbm-actions' },
+      live ? null : button(state.connection ? 'Reconnect controller' : 'Connect controller', () => window.connect?.(), { primary: true }),
+      live ? button('Run the 10 quick tests', () => window.show_quick_test_modal?.(), { primary: true }) : null),
+    match && !match.intakeEligible ? h('div', { class: 'rbm-banner rbm-banner-warn', role: 'status' }, `This serial belongs to ${match.unitId}, which is marked ${match.status}.`) : null,
+    state.connection?.device.deviceType === 'clone' ? h('div', { class: 'rbm-banner rbm-banner-bad', role: 'alert' }, 'The tool reports this controller as a clone.') : null,
+    h('label', { class: 'rbm-field' }, h('span', { class: 'rbm-label' }, 'Which controller is connected?'),
+      h('select', { class: 'rbm-input', onchange: (e) => { intakeSelect(e.target.value); render(); } },
+        h('option', { value: '', disabled: true, selected: !it.unitId }, 'Choose the unit…'),
+        state.units.filter((x) => x.intakeEligible).map((x) => h('option', { value: x.unitId, selected: x.unitId === it.unitId },
+          [x.unitId, x.colour || 'colour unknown', x.status, x.electronicSerial || 'no serial yet'].join(' · ')))),
+      match?.unitId === it.unitId && it.unitId ? h('span', { class: 'rbm-hint' }, 'Detected from its serial.') : null),
+    mismatch ? h('div', { class: 'rbm-banner rbm-banner-bad', role: 'alert' }, `${u.unitId} is recorded with serial ${u.electronicSerial}, but the controller reports ${it.read.electronic_serial}. Choose the right unit.`) : null,
+  ];
+  if (!state.connection) return out;
+  const done = TEST_IDS.filter((id) => ['pass', 'fail', 'skipped'].includes(state.tests[id])).length;
+  out.push(
+    h('div', { class: 'rbm-split' },
+      h('section', {}, h('h4', {}, 'Goes into the inventory'), INTAKE_FIELDS.map(([key, label, hint]) => h('label', { class: 'rbm-field' },
+        h('span', { class: 'rbm-label' }, label),
+        h('input', { class: 'rbm-input rbm-mono', value: it.values[key] || '', maxlength: 40, readonly: key === 'electronic_serial', oninput: (e) => { it.values[key] = e.target.value; } }),
+        it.read[key] && it.values[key] && it.read[key] !== it.values[key] ? h('span', { class: 'rbm-hint' }, `Already recorded; the controller reports ${it.read[key]}.`) : null,
+        hint ? h('span', { class: 'rbm-hint' }, hint) : null))),
+      h('section', {}, h('h4', {}, `Quick test results · ${done} of ${TEST_IDS.length}`), testsGrid(state.tests))),
+    h('label', { class: 'rbm-field' }, h('span', { class: 'rbm-label' }, 'Your note (optional)'),
+      h('textarea', { class: 'rbm-input', rows: 3, maxlength: 1000, value: it.note, oninput: (e) => { it.note = e.target.value; } })),
+    h('div', { class: 'rbm-actions rbm-actions-end' },
+      done < TEST_IDS.length ? h('span', { class: 'rbm-hint' }, `${TEST_IDS.length - done} tests not run yet; they will be saved as not run.`) : null,
+      button(it.unitId ? `Save to ${it.unitId}` : 'Choose the unit first', () => run(async () => {
+        const saved = await api('/api/intake', {
+          unitId: it.unitId, intake: { ...it.values, note: it.note },
+          diagnostics: buildDiagnostics({
+            mode: 'hardware', toolVersion: `${toolVersion()}-refurbished`, capturedAt: new Date().toISOString(), device: state.connection.device, tests: state.tests,
+          }),
+        });
+        it.saved = saved;
+        state.units = (await api('/api/units')).units;
+      }), { primary: true, disabled: !it.unitId || mismatch })));
+  return out;
+}
+
 // ------------------------------------------------------------ shell
 function render() {
   if (!root) return;
@@ -455,6 +538,16 @@ function render() {
     h('div', { class: 'rbm-head-meta' },
       u ? h('span', { class: 'rbm-pill' }, u.unitId) : null,
       state.simulated ? h('span', { class: 'rbm-pill rbm-pill-sim' }, 'SIMULATION') : state.connection?.live ? h('span', { class: 'rbm-pill rbm-pill-live' }, 'Controller connected') : state.connection ? h('span', { class: 'rbm-pill' }, 'Captured · disconnected') : null));
+  const intake = state.mode === 'intake';
+  const modes = h('div', { class: 'rbm-seg rbm-modes', role: 'radiogroup', 'aria-label': 'Studio mode' }, [['intake', 'Intake pretest'], ['certificate', 'Certificate']].map(([id, label]) => h('button', {
+    type: 'button', role: 'radio', 'aria-checked': String(state.mode === id), class: state.mode === id ? 'is-on' : '', disabled: state.busy,
+    onclick: () => {
+      state.mode = id;
+      state.error = null;
+      if (id === 'intake' && !state.intake.unitId) intakeSelect(state.detected?.match?.unit.unitId);
+      render();
+    },
+  }, label)));
   const steps = h('ol', { class: 'rbm-steps' }, STEPS.map((name, i) => h('li', { class: i === state.step ? 'is-current' : i < state.step ? 'is-done' : '' },
     h('button', {
       type: 'button', disabled: !canVisit(i), onclick: () => { state.step = i; render(); },
@@ -465,10 +558,10 @@ function render() {
   } else if (!state.did) {
     body = [h('p', { class: 'rbm-lead' }, state.error ? '' : 'Connecting to the studio…')];
   } else {
-    body = [stepController, stepDiagnose, stepSticks, stepBench, stepReview, stepCertificate][state.step]();
+    body = intake ? intakePage() : [stepController, stepDiagnose, stepSticks, stepBench, stepReview, stepCertificate][state.step]();
   }
-  root.replaceChildren(header, state.token && state.did ? steps : '', state.error ? h('div', { class: 'rbm-banner rbm-banner-bad', role: 'alert' }, state.error) : '', h('div', { class: 'rbm-body', 'aria-busy': String(state.busy) }, body));
-  if (state.step === 2 && state.measuring) meterTimer = setInterval(updateMeters, 200);
+  root.replaceChildren(header, state.token && state.did ? modes : '', state.token && state.did && !intake ? steps : '', state.error ? h('div', { class: 'rbm-banner rbm-banner-bad', role: 'alert' }, state.error) : '', h('div', { class: 'rbm-body', 'aria-busy': String(state.busy) }, body));
+  if (!intake && state.step === 2 && state.measuring) meterTimer = setInterval(updateMeters, 200);
 }
 
 function canVisit(i) {
@@ -499,6 +592,7 @@ function mount() {
       state.units = data.units;
       state.did = data.issuer.did;
       detectUnit();
+      intakeConnected();
     });
   }
 }
@@ -506,11 +600,16 @@ function mount() {
 if (LOCAL) {
   window.addEventListener('dstools:connected', (e) => {
     const { deviceName, serialNumber, infoItems, model, isClone } = e.detail || {};
-    state.connection = { live: true, model, isClone, device: deviceFromInfo(infoItems, { deviceName, serialNumber }, l) };
+    const device = deviceFromInfo(infoItems, { deviceName, serialNumber }, l);
+    // The USB wiggle test can drop the link: the same controller coming back
+    // keeps its unsaved intake results, unit choice and note.
+    const resumed = state.mode === 'intake' && !state.intake.saved && !!device.serialNumber && state.connection?.device.serialNumber === device.serialNumber;
+    state.connection = { live: true, model, isClone, device };
     state.simulated = null;
-    state.tests = {};
+    if (!resumed) state.tests = {};
     state.sticks = null;
     detectUnit();
+    if (!resumed) intakeConnected();
     render();
   });
   // Keep what was captured; only the live link is gone.

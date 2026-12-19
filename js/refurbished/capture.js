@@ -55,6 +55,26 @@ export function matchUnitBySerial(units, serial) {
   return one(housing) && { unit: housing[0], by: 'housing' };
 }
 
+// Values to offer for the inventory at intake. What is already recorded wins,
+// so a code read off the battery itself is not replaced by the controller's copy.
+// `read` is what the controller reports; unusable answers are left out.
+const INVENTORY_COLOURS = { 'Midnight Black': 'Black' }; // name used in units.csv
+export function intakeFields(device = {}, unit = null) {
+  const usable = (v) => {
+    const text = String(v ?? '').replace(/[^\x20-\x7e\u00a0-\uffff]/g, '').trim();
+    return /^(error|unknown)$/i.test(text) ? '' : text;
+  };
+  const colour = usable(device.color);
+  const read = {
+    electronic_serial: normalizeSerial(usable(device.serialNumber)), shell_serial: '', board_rev: usable(device.boardModel),
+    colour: INVENTORY_COLOURS[colour] || colour, battery_code: usable(device.batteryBarcode),
+  };
+  const recorded = unit ? {
+    shell_serial: unit.housingSerial, board_rev: unit.boardRevision, colour: unit.colour, battery_code: unit.batteryCode,
+  } : {};
+  return { read, values: Object.fromEntries(Object.keys(read).map((k) => [k, recorded[k] || read[k]])) };
+}
+
 export function testsFromQuickTest({ results = {}, skipped = [], active = [] } = {}) {
   const out = {};
   for (const id of TEST_IDS) {

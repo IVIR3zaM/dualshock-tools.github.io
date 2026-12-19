@@ -1,7 +1,7 @@
 // Fork extension tests: node --test test/refurbished/
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { deviceFromInfo, matchUnitBySerial, testsFromQuickTest, stickMetrics, simulatedDiagnostics, buildDiagnostics } from '../../js/refurbished/capture.js';
+import { deviceFromInfo, matchUnitBySerial, testsFromQuickTest, stickMetrics, simulatedDiagnostics, buildDiagnostics, intakeFields } from '../../js/refurbished/capture.js';
 
 const INFO = [
   { key: 'Serial Number', value: 'G1050058310417587' },
@@ -83,4 +83,14 @@ test('matches the connected controller to an inventory unit by serial', () => {
   assert.equal(matchUnitBySerial(null, 'F44500EL718677091'), null);
   // Ambiguous records: let the operator choose.
   assert.equal(matchUnitBySerial([...units, { unitId: 'DS-0010', electronicSerial: 'F44500EL718677091' }], 'F44500EL718677091'), null);
+});
+
+test('intakeFields offers readings but keeps what is already recorded', () => {
+  const device = { serialNumber: 'f54701k0h11732082', boardModel: 'BDM-050', color: 'Midnight Black', batteryBarcode: 'ASNYHR3703240728422CBD0' };
+  assert.deepEqual(intakeFields(device).values, { electronic_serial: 'F54701K0H11732082', shell_serial: '', board_rev: 'BDM-050', colour: 'Black', battery_code: 'ASNYHR3703240728422CBD0' });
+  const f = intakeFields(device, { batteryCode: '200716AAWW108', colour: '', housingSerial: 'X' });
+  assert.equal(f.values.battery_code, '200716AAWW108');
+  assert.equal(f.read.battery_code, 'ASNYHR3703240728422CBD0');
+  assert.equal(f.values.colour, 'Black');
+  assert.equal(intakeFields({ color: 'Unknown', batteryBarcode: 'error' }).values.battery_code, '');
 });

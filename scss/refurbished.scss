@@ -143,6 +143,8 @@
 .rbm-seg button + button { border-left: 1px solid var(--rbm-line-strong); }
 .rbm-seg button.is-on { background: var(--rbm-raise); color: var(--rbm-text); box-shadow: inset 0 -2px 0 var(--rbm-lav); }
 
+.rbm-modes { margin: 18px 0; }
+
 .rbm-field { display: block; margin-bottom: 16px; }
 .rbm-std { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; margin-bottom: 20px; }
 .rbm-std-item { border: 1px solid var(--rbm-line); border-radius: 10px; padding: 10px 12px; }

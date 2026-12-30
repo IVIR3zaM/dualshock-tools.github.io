@@ -434,7 +434,8 @@ function stepCertificate() {
       h('dt', {}, 'PDF copies'), h('dd', {}, h('span', { class: `rbm-result rbm-r-${pdf.status === 'ok' ? 'pass' : 'fail'}` }, pdf.status || 'unknown'), ' ', pdf.detail || ''),
       h('dt', {}, 'Ledger (PS5)'), h('dd', {}, h('span', { class: `rbm-result rbm-r-${(r.records || {}).status === 'failed' ? 'fail' : 'pass'}` }, (r.records || {}).status || 'unknown'), ' ', (r.records || {}).detail || '')),
     h('div', { class: 'rbm-actions' },
-      h('a', { class: 'rbm-btn rbm-btn-primary', href: `${r.localUrl}?lang=de&print=1`, target: '_blank', rel: 'noopener' }, 'Print (Deutsch)'),
+      h('a', { class: 'rbm-btn rbm-btn-primary', href: dashUrl(state.unitId, 'check') }, 'Finish in the dashboard'),
+      h('a', { class: 'rbm-btn', href: `${r.localUrl}?lang=de&print=1`, target: '_blank', rel: 'noopener' }, 'Print (Deutsch)'),
       h('a', { class: 'rbm-btn', href: `${r.localUrl}?lang=en&print=1`, target: '_blank', rel: 'noopener' }, 'Print (English)'),
       pdf.status === 'ok' ? h('a', { class: 'rbm-btn', href: `/r/c/${r.certificateId}.de.pdf`, target: '_blank', rel: 'noopener' }, 'PDF (DE)') : null,
       pdf.status === 'ok' ? h('a', { class: 'rbm-btn', href: `/r/c/${r.certificateId}.en.pdf`, target: '_blank', rel: 'noopener' }, 'PDF (EN)') : null,
@@ -488,8 +489,19 @@ function labelField() {
 
 function intakeConnected() {
   state.intake.note = '';
-  intakeSelect(state.detected?.match?.unit.unitId);
+  intakeSelect(state.detected?.match?.unit.unitId || fromDashboard.unit);
+  // "Which controller is this?" from the dashboard: open its page as soon as the serial is known.
+  if (fromDashboard.detect && state.connection?.live && state.detected?.match) location.assign(dashUrl(state.detected.match.unit.unitId));
 }
+
+// Opened from the dashboard: /?unit=DS-0011&mode=intake|recheck|certificate or /?detect=1
+const query = new URLSearchParams(LOCAL ? location.search : '');
+const fromDashboard = {
+  unit: /^DS-\d{4}$/.test(query.get('unit') || '') ? query.get('unit') : null,
+  recheck: query.get('mode') === 'recheck', detect: query.get('detect') === '1',
+  intake: query.get('detect') === '1' || ['intake', 'recheck'].includes(query.get('mode')),
+};
+const dashUrl = (unitId, step = '') => `/dash/#/${unitId ? `unit/${unitId}${step ? `/${step}` : ''}` : ''}`;
 
 async function loadSenders() {
   try { state.senders = (await api('/api/senders')).senders; } catch (error) { state.sendersError = error.message; }
@@ -527,19 +539,21 @@ function intakePage() {
       h('div', { class: 'rbm-banner', role: 'status' }, `Saved ${s.unitId}. Test results are in inventory/history.csv as ${s.historyEntry.event_id}.`),
       h('dl', { class: 'rbm-facts' }, Object.entries(s.updates).map(([k, v]) => [h('dt', {}, k), h('dd', {}, k === 'notes' ? 'Note added' : k === 'accessories' && !v ? 'Box removed' : h('span', { class: 'rbm-mono' }, v))])),
       h('p', { class: 'rbm-muted' }, s.historyEntry.summary),
-      h('div', { class: 'rbm-actions rbm-actions-end' }, button('Next controller', () => {
+      h('div', { class: 'rbm-actions rbm-actions-end' }, button('Back to the dashboard', () => location.assign(dashUrl(s.unitId, fromDashboard.recheck ? 'repair' : 'pretest')), { primary: true }), button('Next controller', () => {
         state.connection = null; state.detected = null; state.tests = {};
         intakeConnected();
         render();
         window.disconnect?.();
-      }, { primary: true })),
+      })),
     ];
   }
   const match = state.detected?.match?.unit;
   const u = state.units.find((x) => x.unitId === it.unitId);
   const mismatch = u?.electronicSerial && it.read.electronic_serial && u.electronicSerial.toUpperCase() !== it.read.electronic_serial;
   const out = [
-    h('p', { class: 'rbm-lead' }, 'Connect the controller, say which unit it is, run the quick tests and save. Nothing is certified or published.'),
+    h('p', { class: 'rbm-lead' }, fromDashboard.detect ? 'Connect any controller. Its page opens by itself when the serial is known.'
+      : fromDashboard.recheck ? 'Connect the repaired board or controller, run the quick tests again and save.'
+        : 'Connect the controller, say which unit it is, run the quick tests and save. Nothing is certified or published.'),
     h('div', { class: 'rbm-actions' },
       live ? null : button(state.connection ? 'Reconnect controller' : 'Connect controller', () => window.connect?.(), { primary: true }),
       live ? button('Run the 10 quick tests', () => window.show_quick_test_modal?.(), { primary: true }) : null),
@@ -573,7 +587,7 @@ function intakePage() {
       done < TEST_IDS.length ? h('span', { class: 'rbm-hint' }, `${TEST_IDS.length - done} tests not run yet; they will be saved as not run.`) : null,
       button(it.unitId ? `Save to ${it.unitId}` : 'Choose the unit first', () => run(async () => {
         const saved = await api('/api/intake', {
-          unitId: it.unitId, intake: { ...it.values, box: it.box, note: it.note },
+          unitId: it.unitId, intake: { ...it.values, box: it.box, note: it.note, recheck: fromDashboard.recheck && it.unitId === fromDashboard.unit },
           diagnostics: buildDiagnostics({
             mode: 'hardware', toolVersion: `${toolVersion()}-refurbished`, capturedAt: new Date().toISOString(), device: state.connection.device, tests: state.tests,
           }),
@@ -593,10 +607,11 @@ function render() {
   const header = h('header', { class: 'rbm-head' },
     h('div', { class: 'rbm-brand' }, monogram(), h('div', {}, h('span', { class: 'rbm-brand-name' }, 'REFURBISHED BY MAGHOUL'), h('span', { class: 'rbm-brand-sub' }, 'Certification studio'))),
     h('div', { class: 'rbm-head-meta' },
+      h('a', { class: 'rbm-pill', href: dashUrl(fromDashboard.unit) }, '← Dashboard'),
       u ? h('span', { class: 'rbm-pill' }, u.unitId) : null,
       state.simulated ? h('span', { class: 'rbm-pill rbm-pill-sim' }, 'SIMULATION') : state.connection?.live ? h('span', { class: 'rbm-pill rbm-pill-live' }, 'Controller connected') : state.connection ? h('span', { class: 'rbm-pill' }, 'Captured · disconnected') : null));
   const intake = state.mode === 'intake';
-  const modes = h('div', { class: 'rbm-seg rbm-modes', role: 'radiogroup', 'aria-label': 'Studio mode' }, [['intake', 'Intake pretest'], ['certificate', 'Certificate']].map(([id, label]) => h('button', {
+  const modes = h('div', { class: 'rbm-seg rbm-modes', role: 'radiogroup', 'aria-label': 'Studio mode' }, [['intake', fromDashboard.recheck ? 'Recheck' : 'Intake pretest'], ['certificate', 'Certificate']].map(([id, label]) => h('button', {
     type: 'button', role: 'radio', 'aria-checked': String(state.mode === id), class: state.mode === id ? 'is-on' : '', disabled: state.busy,
     onclick: () => {
       state.mode = id;
@@ -648,6 +663,11 @@ function mount() {
       const data = await api('/api/units');
       state.units = data.units;
       state.did = data.issuer.did;
+      if (fromDashboard.intake) state.mode = 'intake';
+      if (fromDashboard.unit && state.units.some((u) => u.unitId === fromDashboard.unit && u.eligible)) {
+        selectUnit(fromDashboard.unit);
+        if (!fromDashboard.intake) state.step = 1; // already chosen in the dashboard: straight to the tests
+      }
       detectUnit();
       intakeConnected();
       loadSenders(); // not awaited: the page works without it
